@@ -1,0 +1,890 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Метрострой — песочница</title>
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Метрострой">
+<meta name="description" content="Построй своё метро на настоящей карте. Песочница с действующими линиями, поездами и городами России.">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="./icons/icon-192.png">
+<link rel="stylesheet" href="./vendor/leaflet.css">
+<style>
+:root{
+  --bg:#0f141b; --bg2:#171e28; --bg3:#202937; --line:#2b3545;
+  --text:#e9eef5; --mut:#8b98ab; --accent:#e4002b; --ok:#2fd18a;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);background:#0b0f14;overflow:hidden}
+#map{position:absolute;inset:0;background:#0d1117}
+body.light #map{background:#dfe6ea}
+body:not(.light) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.85) saturate(.55)}
+body.building #map{cursor:crosshair}
+body.building .leaflet-interactive{cursor:crosshair}
+#trains{position:absolute;left:0;top:0;pointer-events:none}
+
+/* панель */
+#panel{position:absolute;z-index:1000;left:12px;top:12px;bottom:12px;width:320px;display:flex;flex-direction:column;
+  background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:14px;
+  box-shadow:0 12px 40px #0008;transition:transform .25s}
+body.collapsed #panel{transform:translateX(-345px)}
+#toggle{position:absolute;z-index:1001;left:344px;top:12px;width:34px;height:34px;border-radius:10px;border:1px solid var(--line);
+  background:var(--bg);color:var(--text);cursor:pointer;font-size:16px;transition:left .25s}
+body.collapsed #toggle{left:12px}
+header{display:flex;align-items:center;gap:10px;padding:14px 16px 10px}
+.logo{width:36px;height:36px;border-radius:50%;background:var(--accent);display:grid;place-items:center;font-weight:800;font-size:20px;color:#fff;flex:none}
+header h1{margin:0;font-size:17px;letter-spacing:.02em}
+header small{color:var(--mut);display:block;font-size:12px}
+.scroll{flex:1;overflow:auto;padding:0 16px 12px}
+.scroll::-webkit-scrollbar{width:8px}.scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+.stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px}
+.stat{background:var(--bg2);border-radius:10px;padding:8px 10px}
+.stat b{display:block;font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat span{color:var(--mut);font-size:11px}
+.stat.wide{grid-column:span 3;display:flex;justify-content:space-between;align-items:baseline}
+h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);margin:16px 0 8px;font-weight:600}
+button{font:inherit;color:inherit}
+.btn{background:var(--bg3);border:1px solid var(--line);border-radius:9px;padding:7px 10px;cursor:pointer}
+.btn:hover{border-color:#46556c}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;width:100%;padding:10px}
+.btn.primary:hover{filter:brightness(1.1)}
+.btn.on{background:var(--text);color:#000;border-color:var(--text)}
+.empty{color:var(--mut);font-size:13px;background:var(--bg2);border-radius:10px;padding:12px;margin-top:8px}
+.line{background:var(--bg2);border:1px solid transparent;border-radius:10px;padding:8px;margin-top:6px}
+.line.sel{border-color:#5a6b85}
+.line .row{display:flex;align-items:center;gap:8px}
+.line input[type=color]{width:22px;height:22px;border:0;padding:0;background:none;border-radius:50%;cursor:pointer;flex:none}
+.line input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.line input[type=color]::-webkit-color-swatch{border:2px solid #fff;border-radius:50%}
+.line .nm{flex:1;min-width:0;background:none;border:0;border-bottom:1px solid transparent;color:var(--text);font:inherit;font-weight:600;padding:2px 0}
+.line .nm:focus{outline:0;border-bottom-color:var(--mut)}
+.line .meta{color:var(--mut);font-size:12px;margin:4px 0 6px 30px}
+.line .acts{display:flex;gap:6px;margin-left:30px}
+.line .acts .btn{padding:3px 6px;font-size:12px}
+.line .acts{flex-wrap:wrap;margin-left:0}
+.line .acts .btn{flex:1}
+.line .acts .btn[data-a=del]{flex:none}
+.stlist{margin:8px 0 0 30px;border-top:1px solid #ffffff12;padding-top:6px}
+.strow{display:flex;align-items:center;gap:6px;margin-top:3px}
+.strow i{width:9px;height:9px;border-radius:50%;border:2px solid #fff;flex:none}
+.strow .sn{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);font:inherit;font-size:13px;padding:3px 7px}
+.strow .sn:focus{outline:0;border-color:#5a6b85}
+.strow .btn{padding:1px 7px;font-size:12px}
+.pop .btn+.btn{margin-top:6px}
+.pop .btn.go{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.pop .ptitle{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;margin-bottom:2px}
+.pop .ptitle i{width:20px;height:6px;border-radius:3px;flex:none}
+.tag{font-size:10px;text-transform:uppercase;letter-spacing:.05em;background:#fff2;border-radius:4px;padding:1px 5px;margin-left:4px}
+#city{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:9px;color:var(--text);font:inherit;padding:8px 10px}
+#city:focus{outline:0;border-color:#5a6b85}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.chip{background:var(--bg2);border:1px solid var(--line);border-radius:20px;padding:3px 10px;font-size:12px;cursor:pointer}
+.chip:hover{border-color:#5a6b85}
+details{background:var(--bg2);border-radius:10px;margin-top:6px;padding:0 10px}
+summary{cursor:pointer;padding:8px 0;display:flex;justify-content:space-between;gap:8px;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary span{color:var(--mut);font-size:12px;white-space:nowrap}
+.ex{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px;cursor:pointer;border-top:1px solid #ffffff0d}
+.ex:hover{color:#fff}
+.ex i{width:18px;height:5px;border-radius:3px;flex:none}
+.ex em{margin-left:auto;color:var(--mut);font-style:normal;font-size:12px;white-space:nowrap}
+footer{border-top:1px solid var(--line);padding:10px 16px 12px}
+.clock{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-variant-numeric:tabular-nums}
+.seg{display:flex;gap:4px}
+.seg .btn{padding:4px 9px;font-size:12px}
+.tools{display:flex;gap:6px;flex-wrap:wrap}
+.tools .btn{font-size:12px;padding:5px 9px;flex:1;white-space:nowrap}
+
+/* строка стройки */
+#hud{position:absolute;z-index:1000;left:50%;bottom:22px;transform:translateX(-50%);display:none;align-items:center;gap:10px;
+  background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:8px 10px 8px 14px;box-shadow:0 10px 30px #0009;max-width:calc(100vw - 24px)}
+body.building #hud{display:flex}
+#hud .dot{width:12px;height:12px;border-radius:50%;border:2px solid #fff;flex:none}
+#hud .txt{white-space:nowrap}
+#hud .txt small{color:var(--mut);display:block;font-size:12px}
+#toast{position:absolute;z-index:1100;left:50%;top:18px;transform:translate(-50%,-80px);background:var(--bg);border:1px solid var(--line);
+  border-radius:10px;padding:8px 14px;transition:transform .25s;pointer-events:none;box-shadow:0 8px 24px #0008}
+#toast.show{transform:translate(-50%,0)}
+
+/* карта */
+.leaflet-tooltip.tt{background:#0c1016e6;color:#fff;border:0;box-shadow:none;padding:2px 7px;font-size:12px;border-radius:6px;white-space:nowrap}
+.leaflet-tooltip.tt::before{display:none}
+.st{border-radius:50%;background:#fff;border:3px solid var(--c);box-shadow:0 0 0 1.5px #0b0f14}
+.st.hub{border-color:#0b0f14;box-shadow:0 0 0 2px #fff,0 0 0 3.5px #0b0f14}
+.badge{display:inline-flex;align-items:center;gap:5px;background:#0c1016e6;color:#fff;border-radius:20px;padding:2px 9px 2px 2px;font-size:12px;
+  white-space:nowrap;transform:translate(-11px,-11px);cursor:pointer;border:1px solid #fff3}
+.badge b{width:18px;height:18px;border-radius:50%;background:var(--accent);display:grid;place-items:center;font-size:11px}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--bg);color:var(--text);border:1px solid var(--line);box-shadow:0 8px 24px #0009}
+.leaflet-popup-content{margin:12px}
+.pop{min-width:190px}
+.pop input{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:8px;color:var(--text);font:inherit;padding:6px 8px;margin-bottom:8px}
+.pop .mut{color:var(--mut);font-size:12px;margin:0 0 6px}
+.pop .btn{width:100%;font-size:13px}
+.leaflet-container a.leaflet-popup-close-button{color:var(--mut)}
+.leaflet-control-attribution{background:#0c1016b0!important;color:#9aa!important}
+.leaflet-control-attribution a{color:#bcd!important}
+.leaflet-bar a{background:var(--bg);color:var(--text);border-color:var(--line)}
+.leaflet-bar a:hover{background:var(--bg3);color:#fff}
+#mobileBar{display:none}
+button,input,summary{-webkit-tap-highlight-color:transparent}
+@media(max-width:640px){
+  html,body{height:100%;height:100dvh;overscroll-behavior:none}
+  #map{touch-action:none}
+  #panel{position:fixed;left:8px;right:8px;top:max(8px,env(safe-area-inset-top));bottom:calc(76px + env(safe-area-inset-bottom));width:auto;max-height:none;z-index:1003}
+  body.collapsed #panel{transform:translateX(calc(-100% - 20px));pointer-events:none}
+  #panel header{padding:12px 60px 10px 12px;min-height:64px}
+  #panel .scroll{padding:0 12px 12px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;min-height:0}
+  #toggle,body.collapsed #toggle{position:fixed;left:auto;right:max(16px,env(safe-area-inset-right));top:max(16px,env(safe-area-inset-top));width:44px;height:44px;z-index:1004;font-size:22px}
+  body.collapsed #toggle{background:var(--bg);box-shadow:0 3px 16px #0006}
+  .btn,.chip,summary,.ex{min-height:44px}
+  .btn,.chip{touch-action:manipulation}
+  .ex{align-items:center}
+  input,#city,.line .nm,.strow .sn,.pop input{font-size:16px;min-height:44px}
+  .line input[type=color]{width:36px;height:36px;min-height:36px}
+  .line .acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .line .acts .btn{font-size:14px;padding:8px}
+  .line .acts .btn[data-a=del]{grid-column:span 2}
+  .stlist{margin-left:0}.strow .btn{min-width:44px;font-size:18px}
+  footer{padding:8px 12px;max-height:38dvh;overflow-y:auto}
+  .clock{gap:8px;flex-wrap:wrap}.seg .btn{min-width:44px;font-size:14px}
+  .tools .btn{font-size:13px;flex:1 1 28%}
+  .chips{gap:6px}.chip{font-size:14px;padding:7px 12px}
+  #mobileBar{position:fixed;z-index:1005;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px max(8px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:var(--bg);border-top:1px solid var(--line)}
+  #mobileBar .btn{min-width:0;flex:1;font-size:14px;padding:8px 4px}
+  #mobileBar .primary{flex:1.5;width:auto}
+  #hud{left:8px;right:8px;bottom:calc(76px + env(safe-area-inset-bottom));max-width:none;transform:none;padding:10px;flex-wrap:wrap;gap:6px}
+  #hud .txt{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere}
+  #hud .txt small{font-size:12px}
+  #hudFlip,#hudUndo{display:none}#hudDone{min-height:44px}
+  #toast{top:calc(70px + env(safe-area-inset-top));width:max-content;max-width:calc(100vw - 24px);font-size:13px;transform:translate(-50%,-200px)}
+  #toast.show{transform:translate(-50%,0)}
+  .leaflet-popup-content{max-width:calc(100vw - 64px);margin:12px}
+  .pop{min-width:0;width:240px;max-width:calc(100vw - 64px)}
+  .pop .btn{white-space:normal;font-size:14px}.pop .ptitle{overflow-wrap:anywhere}
+  .leaflet-control-attribution{font-size:9px;max-width:80vw}
+  .leaflet-bottom{bottom:calc(72px + env(safe-area-inset-bottom))}
+  .leaflet-top{top:env(safe-area-inset-top)}
+  .leaflet-control-zoom a{width:44px;height:44px;line-height:44px}
+}
+@media(max-width:640px) and (max-height:500px){
+  #panel{right:auto;width:min(360px,calc(100vw - 70px))}
+  #hud{left:auto;width:min(330px,calc(100vw - 24px));font-size:12px}
+  #panel header{min-height:48px;padding-top:6px;padding-bottom:6px}
+  footer .tools{display:none}
+}
+</style>
+<link rel="stylesheet" href="./design.css">
+</head>
+<body class="light">
+<div id="map"></div>
+<button id="mapHome" aria-label="Показать мою сеть" title="Показать мою сеть">⌖</button>
+
+<button id="toggle" title="Скрыть / показать панель">☰</button>
+<aside id="panel">
+  <header>
+    <div class="logo">М</div>
+    <div><h1>Метрострой</h1><small>Россия · песочница</small></div>
+  </header>
+  <div class="scroll">
+    <div class="stats" id="stats"></div>
+    <button class="btn primary" id="new">＋ Новая линия</button>
+    <h2>Мои линии</h2>
+    <div id="lines"></div>
+    <h2>Перейти в город</h2>
+    <input id="city" list="citylist" placeholder="Начните вводить: Красноярск, Сочи…" autocomplete="off">
+    <datalist id="citylist"></datalist>
+    <div class="chips" id="chips"></div>
+    <h2>Действующее метро</h2>
+    <div id="existing"></div>
+  </div>
+  <footer>
+    <div class="clock">
+      <span id="clock">День 1 · 06:00</span>
+      <div class="seg" id="speed">
+        <button class="btn" data-s="0" title="Пауза (пробел)">❚❚</button>
+        <button class="btn on" data-s="1">1×</button>
+        <button class="btn" data-s="4">4×</button>
+        <button class="btn" data-s="16">16×</button>
+      </div>
+    </div>
+    <div class="tools">
+      <button class="btn" id="undo" title="Ctrl+Z">↶ Отмена</button>
+      <button class="btn" id="theme">Тёмная карта</button>
+      <button class="btn" id="export">Экспорт</button>
+      <button class="btn" id="import">Импорт</button>
+      <button class="btn" id="reset">Сбросить</button>
+    </div>
+    <button class="btn" id="installBtn">↗ Установить на iPhone</button>
+    <input type="file" id="file" accept="application/json,.json" hidden>
+  </footer>
+</aside>
+
+<div id="hud">
+  <div class="dot" id="hudDot"></div>
+  <div class="txt"><b id="hudName"></b><small id="hudInfo">Кликайте по карте, чтобы ставить станции</small></div>
+  <button class="btn" id="hudFlip" title="Строить с другого конца линии">⇄ Другой конец</button>
+  <button class="btn" id="hudUndo">↶</button>
+  <button class="btn primary" id="hudDone" style="width:auto;padding:7px 14px">Готово</button>
+</div>
+<section id="phoneSheet" aria-label="Ваша сеть">
+  <div class="sheetHandle"></div>
+  <div class="sheetFields"><button id="sheetCity"><i></i><span id="sheetCityName">Выбрать город</span></button><button id="sheetLines"><i></i>Мои линии</button></div>
+  <div class="sheetInfo"><div class="sheetMark">М</div><div><strong id="sheetTitle">Город начинается с линии</strong><p id="sheetStats">Стройте метро в любом городе</p><span id="connection"></span></div><button class="installShortcut" id="installShortcut" aria-label="Установить приложение">↗</button></div>
+</section>
+<dialog id="installDialog" aria-labelledby="installTitle">
+  <img class="appIcon" src="./icons/apple-touch-icon.png" alt="">
+  <h2 id="installTitle">Метрострой на iPhone</h2>
+  <p>Ваша сеть — прямо на экране Домой.</p>
+  <ol><li>Откройте ссылку игры в <b>Safari</b>.</li><li>Нажмите <b>«Поделиться»</b> (квадрат со стрелкой вверх).</li><li>Выберите <b>«На экран Домой»</b>, затем <b>«Добавить»</b>.</li></ol>
+  <p class="hint">Игра открывается отдельным окном. После первого запуска доступна без интернета; для загрузки новых участков карты нужен интернет. Сеть хранится на этом устройстве. Перед сменой браузера сохраните её через «Экспорт».</p>
+  <button class="btn primary" id="nativeInstall" hidden>Установить приложение</button>
+  <button class="btn" id="closeInstall">Понятно</button>
+</dialog>
+<nav id="mobileBar" aria-label="Управление игрой">
+  <button class="btn" id="mobileMenu">☰ Меню</button>
+  <button class="btn primary" id="mobileBuild">＋ Линия</button>
+  <button class="btn" id="mobileUndo" aria-label="Отменить действие">↶</button>
+  <button class="btn" id="mobileEnd" hidden>Готово</button>
+</nav>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="./vendor/leaflet.js"></script>
+<script src="metro-data.js"></script>
+<script>
+(() => {
+'use strict';
+
+/* ───────── данные ───────── */
+const DATA = window.METRO_DATA || [];
+const CITIES = [
+ ['Москва',55.7558,37.6173,13100],['Санкт-Петербург',59.9343,30.3351,5600],['Новосибирск',55.0084,82.9357,1630],
+ ['Екатеринбург',56.8389,60.6057,1540],['Казань',55.7961,49.1064,1310],['Нижний Новгород',56.3269,44.0059,1210],
+ ['Красноярск',56.0153,92.8932,1200],['Челябинск',55.1644,61.4368,1180],['Самара',53.1959,50.1002,1160],
+ ['Уфа',54.7388,55.9721,1160],['Ростов-на-Дону',47.2357,39.7015,1140],['Краснодар',45.0355,38.9753,1120],
+ ['Омск',54.9885,73.3242,1100],['Воронеж',51.6608,39.2003,1050],['Пермь',58.0105,56.2502,1030],
+ ['Волгоград',48.708,44.5133,1020],['Саратов',51.5336,46.0343,890],['Тюмень',57.1522,65.5272,860],
+ ['Тольятти',53.5078,49.4204,670],['Махачкала',42.9849,47.5047,620],['Барнаул',53.3548,83.7698,620],
+ ['Ижевск',56.8527,53.2115,620],['Хабаровск',48.4802,135.0719,615],['Ульяновск',54.3142,48.4031,610],
+ ['Иркутск',52.287,104.305,610],['Владивосток',43.1155,131.8855,590],['Ярославль',57.6261,39.8845,570],
+ ['Томск',56.4846,84.9476,555],['Ставрополь',45.0428,41.9734,550],['Кемерово',55.3547,86.0873,550],
+ ['Набережные Челны',55.7436,52.3958,550],['Оренбург',51.7682,55.097,540],['Новокузнецк',53.7596,87.1216,530],
+ ['Рязань',54.6269,39.6916,520],['Чебоксары',56.1439,47.2489,500],['Пенза',53.195,45.0183,490],
+ ['Липецк',52.6031,39.5708,490],['Калининград',54.7104,20.4522,490],['Киров',58.6035,49.668,470],
+ ['Астрахань',46.3497,48.0408,470],['Тула',54.1931,37.6173,460],['Сочи',43.5855,39.7231,450],
+ ['Курск',51.7304,36.1926,440],['Улан-Удэ',51.8335,107.5841,440],['Тверь',56.8587,35.9176,420],
+ ['Сургут',61.254,73.3962,420],['Магнитогорск',53.4072,58.9791,410],['Брянск',53.2434,34.3642,380],
+ ['Якутск',62.0355,129.6755,370],['Иваново',57.0004,40.9739,360],['Владимир',56.129,40.4066,350],
+ ['Белгород',50.5958,36.5873,330],['Чита',52.034,113.4994,330],['Калуга',54.5138,36.2612,330],
+ ['Грозный',43.318,45.6982,330],['Смоленск',54.7826,32.0453,310],['Саранск',54.1874,45.1839,310],
+ ['Вологда',59.2205,39.8915,310],['Череповец',59.1323,37.9092,300],['Курган',55.441,65.3411,300],
+ ['Архангельск',64.5393,40.5187,300],['Орёл',52.9703,36.0635,290],['Владикавказ',43.0241,44.6905,290],
+ ['Тамбов',52.7213,41.4523,290],['Нижневартовск',60.9344,76.5531,280],['Йошкар-Ола',56.6344,47.8999,280],
+ ['Мурманск',68.9707,33.075,270],['Кострома',57.7677,40.9264,270],['Новороссийск',44.7235,37.7686,260],
+ ['Нальчик',43.4853,43.6071,240],['Петрозаводск',61.7849,34.3469,240],['Благовещенск',50.2907,127.5272,240],
+ ['Комсомольск-на-Амуре',50.5499,137.0079,240],['Великий Новгород',58.5215,31.2755,220],['Сыктывкар',61.6688,50.8364,220],
+ ['Псков',57.8194,28.3318,190],['Абакан',53.7212,91.4424,190],['Южно-Сахалинск',46.9591,142.738,180],
+ ['Норильск',69.3558,88.1893,180],['Петропавловск-Камчатский',53.0452,158.6483,160],['Ханты-Мансийск',61.0042,69.0019,110],
+ ['Магадан',59.5682,150.8085,90],['Салехард',66.53,66.6019,50],['Анадырь',64.7337,177.5089,13]
+].map(([name,lat,lng,pop]) => ({name,lat,lng,pop,r:Math.max(6,Math.sqrt(pop)*0.38)}));
+
+const PALETTE = ['#ff4d6d','#ffb703','#06d6a0','#4cc9f0','#b388ff','#ff7b00','#f72585','#a7e34b','#48bfe3','#ffd6a5','#e07a5f','#80ed99'];
+const NAMES = ['Центральная','Вокзальная','Площадь Ленина','Проспект Мира','Университет','Парк Победы','Речной вокзал','Заводская',
+ 'Спортивная','Студенческая','Октябрьская','Комсомольская','Юбилейная','Садовая','Набережная','Северная','Южная','Восточная','Западная',
+ 'Аэропорт','Стадион','Театральная','Гагаринская','Пушкинская','Советская','Молодёжная','Лесная','Озёрная','Солнечная','Космическая',
+ 'Академическая','Технопарк','Старый город','Рыночная','Школьная','Площадь Победы','Мостовая','Нагорная','Полевая','Ботанический сад',
+ 'Медгородок','Политехническая','Дворец спорта','Цирк','Автовокзал','Микрорайон','Парковая','Берёзовая роща','Зелёный остров','Депо',
+ 'Гостиный двор','Кремлёвская','Соборная','Привокзальная площадь','Экспоцентр','Научный городок','Тополиная','Заречная','Первомайская',
+ 'Профсоюзная','Строителей','Энергетиков','Металлургов','Геологов','Речников','Лермонтовская','Чеховская','Менделеевская','Ломоносовская'];
+const KEY = 'metrostroy-ru-v1';
+const INTERCITY_KM = 25;          // перегон длиннее — уже междугородний
+const COST_TUNNEL = 9, COST_RAIL = 1.2, COST_STATION = 6;   // млрд ₽
+
+/* ───────── утилиты ───────── */
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RAD = Math.PI / 180;
+const km = (a, b) => {
+  const dl = (b[0]-a[0])*RAD, dn = (b[1]-a[1])*RAD;
+  const x = Math.sin(dl/2)**2 + Math.cos(a[0]*RAD)*Math.cos(b[0]*RAD)*Math.sin(dn/2)**2;
+  return 12742 * Math.asin(Math.sqrt(x));
+};
+const num = (n, d=0) => n.toLocaleString('ru-RU', {maximumFractionDigits:d, minimumFractionDigits:d});
+const big = n => n >= 1e6 ? num(n/1e6, n >= 1e7 ? 0 : 1) + ' млн' : n >= 1e4 ? num(n/1e3) + ' тыс.' : num(n);
+const money = b => b >= 1000 ? num(b/1000, 1) + ' трлн ₽' : num(b, b < 10 ? 1 : 0) + ' млрд ₽';
+const plural = (n, a, b, c) => { const m = n % 100, k = n % 10; return m > 10 && m < 20 ? c : k === 1 ? a : k >= 2 && k <= 4 ? b : c; };
+let toastT;
+const toast = t => { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 2600); };
+
+function cityOf(lat, lng) {
+  let best = null, bd = 1e9;
+  for (const c of CITIES) {
+    if (Math.abs(c.lat - lat) > 1 || Math.abs(c.lng - lng) > 2) continue;
+    const d = km([c.lat,c.lng],[lat,lng]);
+    if (d < c.r && d < bd) { best = c; bd = d; }
+  }
+  return best;
+}
+// плавная кривая через станции
+function smooth(p) {
+  const n = p.length;
+  if (n < 3) return p.map(x => x.slice());
+  const out = [], c = 0.33;
+  for (let i = 0; i < n-1; i++) {
+    const p0 = p[Math.max(0,i-1)], p1 = p[i], p2 = p[i+1], p3 = p[Math.min(n-1,i+2)];
+    for (let j = 0; j < 10; j++) {
+      const t = j/10, t2 = t*t, t3 = t2*t;
+      const h00 = 2*t3-3*t2+1, h10 = t3-2*t2+t, h01 = -2*t3+3*t2, h11 = t3-t2;
+      out.push([0,1].map(k => h00*p1[k] + h10*(p2[k]-p0[k])*c + h01*p2[k] + h11*(p3[k]-p1[k])*c));
+    }
+  }
+  out.push(p[n-1].slice());
+  return out;
+}
+function makeTrack(pts, color, speed, ring, gap) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i-1] + km(pts[i-1], pts[i]));
+  const len = cum[cum.length-1];
+  const n = Math.max(1, Math.min(60, Math.round((ring ? len : 2*len) / gap)));
+  return {pts, cum, len, color, speed, ring, n, bounds: L.latLngBounds(pts), fast: speed > 100};
+}
+function posAt(tr, s) {
+  const c = tr.cum; let lo = 0, hi = c.length-1;
+  while (hi - lo > 1) { const m = (lo+hi) >> 1; if (c[m] <= s) lo = m; else hi = m; }
+  const f = c[hi] > c[lo] ? (s - c[lo]) / (c[hi] - c[lo]) : 0, a = tr.pts[lo], b = tr.pts[hi];
+  return [a[0] + (b[0]-a[0])*f, a[1] + (b[1]-a[1])*f];
+}
+
+/* ───────── карта ───────── */
+const map = L.map('map', {zoomControl:false, preferCanvas:true, renderer:L.canvas({tolerance:7}), minZoom:3, maxZoom:18, doubleClickZoom:false,
+  maxBounds:[[25,0],[86,205]], maxBoundsViscosity:.7});
+L.control.zoom({position:'bottomright'}).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19,
+  attribution:'© участники <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'}).addTo(map);
+const RUSSIA = [[43,30],[68,135]];
+const padOpt = () => ({paddingTopLeft:[document.body.classList.contains('collapsed') || innerWidth < 641 ? 0 : 340, 0]});
+map.setView([55.751,37.617],11);
+map.createPane('userPane').style.zIndex = 450;
+const svgR = L.svg({pane:'userPane'});
+
+/* ───────── действующее метро ───────── */
+const EX = {};                       // станции действующего метро
+const exTracks = [], exLines = [];
+const exLinesLayer = L.layerGroup().addTo(map), exStationsLayer = L.layerGroup(), badges = L.layerGroup();
+const metroCities = {};
+DATA.forEach((ln, i) => {
+  ln.paths.forEach(p => exLines.push(L.polyline(p, {color:ln.color, weight:2.5, opacity:.72})
+    .bindTooltip(`${esc(ln.name)} · ${esc(ln.city)}`, {sticky:true, className:'tt'})
+    .on('click', e => { if (!build) { e.target.closeTooltip(); exLinePopup(i, e.latlng); } }).addTo(exLinesLayer)));
+  const mc = metroCities[ln.city] = metroCities[ln.city] || {name:ln.city, lines:[], km:0, lat:0, lng:0, n:0, names:new Set()};
+  mc.lines.push(ln); mc.km += ln.km;
+  ln.stations.forEach(([name, lat, lng], j) => {
+    const id = 'e' + i + '_' + j;
+    EX[id] = {id, name, orig:name, lat, lng, existing:true, color:ln.color, city:ln.city, li:i};
+    mc.lat += lat; mc.lng += lng; mc.n++; mc.names.add(name);
+    EX[id].marker = L.circleMarker([lat,lng], {radius:3, color:'#fff', weight:1, fillColor:ln.color, fillOpacity:.85})
+      .bindTooltip(esc(name), {className:'tt', direction:'top', offset:[0,-5]})
+      .on('click', () => { if (!build) stationPopup(id); }).addTo(exStationsLayer);
+  });
+  const p = ln.paths[0], ring = ln.ring && km(p[0], p[p.length-1]) < 0.4;
+  exTracks.push(makeTrack(p, ln.color, 45, ring, 3.5));
+});
+Object.values(metroCities).forEach(mc => {
+  mc.lat /= mc.n; mc.lng /= mc.n;
+  L.marker([mc.lat, mc.lng], {icon: L.divIcon({className:'', iconSize:[0,0], html:`<div class="badge"><b>М</b>${esc(mc.name)}</div>`})})
+    .on('click', () => map.flyTo([mc.lat, mc.lng], 11, {duration:1.2})).addTo(badges);
+});
+
+/* ───────── состояние игры ───────── */
+let S = {lines:[], stations:{}, renames:{}, nid:1, simH:6, carried:0};
+const openLines = new Set();          // линии с раскрытым списком станций
+let build = null;                    // {id, head}
+let selected = null;
+const mobileScreen = () => matchMedia('(max-width:640px)').matches;
+const touchScreen = matchMedia('(pointer:coarse)').matches;
+if (mobileScreen()) document.body.classList.add('collapsed');
+function closeMobilePanel() { if (mobileScreen()) document.body.classList.add('collapsed'); }
+let bendEdit = null; // линия, для которой показаны точки изгиба
+let userTracks = [];
+let ridersDay = 0;
+const undoStack = [];
+const st = id => S.stations[id] || EX[id];
+const lineById = id => S.lines.find(l => l.id === id);
+
+function sanitize(d) {
+  const o = {lines:[], stations:{}, renames:{}, nid:1, simH:6, carried:0};
+  if (!d || typeof d !== 'object') return o;
+  for (const [id, s] of Object.entries(d.stations || {}))
+    if (/^s\d+$/.test(id) && isFinite(s.lat) && isFinite(s.lng))
+      o.stations[id] = {id, name:String(s.name || 'Станция').slice(0,60), lat:+s.lat, lng:+s.lng};
+  for (const l of d.lines || []) {
+    if (!l || !Array.isArray(l.st)) continue;
+    o.lines.push({id:'L' + (o.lines.length+1) + '_' + Math.random().toString(36).slice(2,6), name:String(l.name || 'Линия').slice(0,60),
+      color:/^#[0-9a-f]{6}$/i.test(l.color) ? l.color : PALETTE[0], st:l.st.filter(id => o.stations[id] || EX[id]),
+      ...(Number.isInteger(l.ext) && DATA[l.ext] ? {ext:l.ext} : {}),
+      bends:Object.fromEntries(Object.entries(l.bends || {}).filter(([k,v]) => Array.isArray(v)).map(([k,v]) => [k,v.filter(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && Math.abs(p[0]) <= 85 && Math.abs(p[1]) <= 180).slice(0,200)]))});
+  }
+  for (const [id, n] of Object.entries(d.renames || {})) if (EX[id] && typeof n === 'string' && n.trim()) o.renames[id] = n.trim().slice(0,60);
+  o.nid = Math.max(1, +d.nid || 1, ...Object.keys(o.stations).map(k => +k.slice(1) + 1));
+  o.simH = isFinite(d.simH) ? +d.simH : 6; o.carried = isFinite(d.carried) ? +d.carried : 0;
+  return o;
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+function load() { try { S = sanitize(JSON.parse(localStorage.getItem(KEY))); } catch (e) {} cleanup(); }
+function cleanup() {
+  const used = new Set();
+  S.lines = S.lines.filter(l => {
+    l.st = l.st.filter((id, i) => st(id) && id !== l.st[i-1]);
+    return l.st.length >= 2 || (build && build.id === l.id);
+  });
+  S.lines.forEach(l => l.st.forEach(id => used.add(id)));
+  for (const id in S.stations) if (!used.has(id)) delete S.stations[id];
+  if (selected && !lineById(selected)) selected = null;
+}
+function mutate(fn) {
+  undoStack.push(JSON.stringify(S)); if (undoStack.length > 80) undoStack.shift();
+  fn(); cleanup(); save(); render();
+}
+function undo() {
+  if (!undoStack.length) return toast('Отменять нечего');
+  const keep = {simH:S.simH, carried:S.carried};
+  S = Object.assign(JSON.parse(undoStack.pop()), keep);
+  if (build && !lineById(build.id)) setBuild(null);
+  cleanup(); save(); render();
+}
+
+// новые названия действующих станций хранятся отдельно и накладываются поверх исходных
+function applyRenames() {
+  if (!S.renames) S.renames = {};
+  for (const id in EX) {
+    const e = EX[id], n = S.renames[id] || e.orig;
+    if (e.name !== n) { e.name = n; e.marker.setTooltipContent(esc(n)); }
+  }
+}
+function renameStation(id, raw, fromPanel) {
+  const s = st(id); if (!s) return;
+  const name = String(raw).trim().slice(0, 60);
+  if (name === s.name || (!name && !s.existing)) return fromPanel ? null : renderPanel();
+  undoStack.push(JSON.stringify(S)); if (undoStack.length > 80) undoStack.shift();
+  if (s.existing) { if (!name || name === s.orig) delete S.renames[id]; else S.renames[id] = name; }
+  else S.stations[id].name = name;
+  save(); applyRenames(); renderUser();
+  if (!fromPanel) renderPanel();           // из панели не перерисовываем список, чтобы не сбивать ввод
+  toast(s.existing && !S.renames[id] ? 'Возвращено исходное название' : 'Станция переименована');
+}
+
+/* ───────── расчёты ───────── */
+const bendKey = (l, i) => l.st[i] + ':' + l.st[i+1];
+const segmentBends = (l, i) => (l.bends || {})[bendKey(l,i)] || [];
+function addBend(l, latlng) {
+  const q = map.latLngToLayerPoint(latlng); let best = null;
+  for (let i = 0; i < l.st.length-1; i++) {
+    const a = st(l.st[i]), b = st(l.st[i+1]);
+    const pts = [[a.lat,a.lng], ...segmentBends(l,i), [b.lat,b.lng]];
+    for (let j=0; j<pts.length-1; j++) {
+      const u=map.latLngToLayerPoint(pts[j]), v=map.latLngToLayerPoint(pts[j+1]);
+      const dx=v.x-u.x, dy=v.y-u.y, den=dx*dx+dy*dy;
+      const t=den ? Math.max(0,Math.min(1,((q.x-u.x)*dx+(q.y-u.y)*dy)/den)) : 0;
+      const d=Math.hypot(q.x-u.x-t*dx,q.y-u.y-t*dy);
+      if (!best || d<best.d) best={i,j,d};
+    }
+  }
+  if (!best) return;
+  mutate(() => { l.bends ||= {}; const key=bendKey(l,best.i); l.bends[key] ||= []; l.bends[key].splice(best.j,0,[latlng.lat,latlng.lng]); });
+}
+function lineInfo(l) {
+  const pts = l.st.map(id => { const s = st(id); return [s.lat, s.lng]; });
+  let inter = false, cost = 0; const far = new Set();
+  for (let i = 1; i < pts.length; i++) {
+    const d = km(pts[i-1], pts[i]);
+    if (d > INTERCITY_KM) { inter = true; cost += d*COST_RAIL; far.add(l.st[i-1]); far.add(l.st[i]); }
+    else cost += d*COST_TUNNEL;
+  }
+  const route = [];
+  for (let i = 0; i < pts.length; i++) {
+    route.push(pts[i]);
+    if (i + 1 < pts.length) route.push(...segmentBends(l, i));
+  }
+  const path = smooth(route);
+  let len = 0; for (let i = 1; i < path.length; i++) len += km(path[i-1], path[i]);
+  cost = len * (inter ? COST_RAIL : COST_TUNNEL);
+  return {pts:route, path, len, inter, cost, far, ring: l.st.length > 3 && l.st[0] === l.st[l.st.length-1]};
+}
+function totals() {
+  let len = 0, cost = 0, riders = 0;
+  const nSt = Object.keys(S.stations).length;
+  cost += nSt * COST_STATION;
+  for (const s of Object.values(S.stations)) { const c = cityOf(s.lat, s.lng); riders += c ? 3000 + c.pop*5 : 600; }
+  for (const l of S.lines) {
+    const info = l._info || lineInfo(l); len += info.len; cost += info.cost;
+    const cs = new Set();
+    for (const id of new Set(l.st)) { const s = st(id); if (s.existing) riders += 8000; const c = cityOf(s.lat, s.lng); if (c) cs.add(c); }
+    const a = [...cs];
+    for (let i = 0; i < a.length; i++) for (let j = i+1; j < a.length; j++)
+      riders += Math.sqrt(a[i].pop * a[j].pop) * 4 /(1 + km([a[i].lat,a[i].lng],[a[j].lat,a[j].lng]) / 1500);
+  }
+  return {len, cost, riders, nSt};
+}
+function autoName(lat, lng) {
+  const c = cityOf(lat, lng), used = new Set();
+  for (const s of Object.values(S.stations)) if (km([s.lat,s.lng],[lat,lng]) < 80) used.add(s.name);
+  if (c) {
+    if (metroCities[c.name]) metroCities[c.name].names.forEach(n => used.add(n));
+    if (km([c.lat,c.lng],[lat,lng]) < 2.5 && !used.has(c.name + '-Главная')) return c.name + '-Главная';
+  }
+  const pool = NAMES.filter(n => !used.has(n));
+  return pool.length ? pool[Math.floor(Math.random()*pool.length)] : 'Станция ' + S.nid;
+}
+
+/* ───────── отрисовка своих линий ───────── */
+const userLayer = L.layerGroup().addTo(map);
+let exOverride = {};                 // действующая линия + её продолжения как один путь для поездов
+function renderUser() {
+  userLayer.clearLayers(); userTracks = []; exOverride = {};
+  const joins = {};                  // продолжения, пристыкованные к концам действующих линий
+  const z = map.getZoom(), use = {}, far = new Set();
+  for (const l of S.lines) {
+    const info = l._info = lineInfo(l);
+    info.far.forEach(id => far.add(id));
+    if (info.path.length > 1) {
+      const active = l.id === selected || (build && build.id === l.id);
+      const w = (z < 7 ? 1.5 : z < 11 ? 2 : 3) + (active ? .75 : 0);
+      L.polyline(info.path, {renderer:svgR, color:l.color, weight:w, opacity:active ? .9 : .72, lineCap:'round', lineJoin:'round', bubblingMouseEvents:!!build})
+        .bindTooltip(esc(l.name), {sticky:true, className:'tt'})
+        .on('click', e => { if (!build) { if (bendEdit === l.id) addBend(l,e.latlng); else { selected = l.id; render(); } } }).addTo(userLayer);
+      if (info.inter) L.polyline(info.path, {renderer:svgR, color:'#fff', weight:Math.max(1.2, w/3), dashArray:'7 11', opacity:.85, interactive:false}).addTo(userLayer);
+      let joined = false;
+      if (l.ext != null && DATA[l.ext] && !DATA[l.ext].ring && !info.inter && !info.ring) {
+        const e0 = 'e' + l.ext + '_0', e1 = 'e' + l.ext + '_' + (DATA[l.ext].stations.length - 1), a = l.st[0], b = l.st[l.st.length-1];
+        const side = a === e0 || b === e0 ? 'a' : a === e1 || b === e1 ? 'b' : null, j = joins[l.ext] = joins[l.ext] || {};
+        if (side && !j[side]) { j[side] = a === e0 || a === e1 ? info.path : info.path.slice().reverse(); joined = true; }
+      }
+      if (!joined) userTracks.push(makeTrack(info.path, l.color, info.inter ? 320 : 45, info.ring, info.inter ? 110 : 3.5));
+    }
+    if (!build && bendEdit === l.id) {
+      for (let i=0; i<l.st.length-1; i++) segmentBends(l,i).forEach((p,j) => {
+        const key=bendKey(l,i);
+        const marker=L.marker(p,{draggable:true,zIndexOffset:500,icon:L.divIcon({className:'',iconSize:[touchScreen?30:16,touchScreen?30:16],iconAnchor:[touchScreen?15:8,touchScreen?15:8],html:`<div style="width:${touchScreen?28:14}px;height:${touchScreen?28:14}px;background:${l.color};border:2px solid white;box-sizing:border-box;transform:rotate(45deg);box-shadow:0 1px 5px #000"></div>`})}).addTo(userLayer);
+        marker.bindTooltip('Перетащите изгиб · клик — удалить',{className:'tt'});
+        marker.on('dragend', () => { const q=marker.getLatLng(); mutate(() => { l.bends[key][j]=[q.lat,q.lng]; }); });
+        marker.on('click', () => mutate(() => { l.bends[key].splice(j,1); }));
+      });
+    }
+    new Set(l.st).forEach(id => (use[id] = use[id] || []).push(l.color));
+  }
+  for (const i in joins) {
+    const ln = DATA[i], j = joins[i]; let base = ln.paths[0];
+    const near = s => { let bi = 0, bd = 1e9; base.forEach((p, k) => { const d = km(p, [s[1], s[2]]); if (d < bd) { bd = d; bi = k; } }); return bi; };
+    let k0 = near(ln.stations[0]), k1 = near(ln.stations[ln.stations.length-1]);
+    if (k0 > k1) { base = base.slice().reverse(); k0 = base.length-1-k0; k1 = base.length-1-k1; }
+    const pts = [...(j.a ? j.a.slice().reverse() : []), ...base.slice(j.a ? k0 : 0, j.b ? k1+1 : base.length), ...(j.b || [])];
+    exOverride[i] = makeTrack(pts, ln.color, 45, false, 3.5);
+  }
+  for (const id in use) {
+    const s = st(id), cols = use[id], hub = cols.length > 1 || s.existing;
+    const size = Math.max(touchScreen ? 22 : 0, (z < 6 ? 7 : z < 10 ? 10 : 14) + (hub ? 2 : 0));
+    const m = L.marker([s.lat, s.lng], {
+      icon: L.divIcon({className:'', iconSize:[size,size], iconAnchor:[size/2,size/2], html:`<div class="st${hub ? ' hub' : ''}" style="--c:${cols[0]};width:${size}px;height:${size}px"></div>`}),
+      draggable: !s.existing && !build, zIndexOffset: hub ? 100 : 0
+    }).addTo(userLayer);
+    const perm = z >= 12 || (z >= 6 && far.has(id));
+    m.bindTooltip(esc(s.name), {className:'tt', permanent:perm, direction:perm ? 'right' : 'top', offset:perm ? [size/2+2,0] : [0,-size/2-2]});
+    m.on('click', () => build ? addStation(id) : stationPopup(id));
+    m.on('dragend', () => mutate(() => { const p = m.getLatLng(), t = S.stations[id]; if (t) { t.lat = p.lat; t.lng = p.lng; } }));
+  }
+}
+
+/* ───────── панель ───────── */
+function renderPanel() {
+  const t = totals(); ridersDay = t.riders;
+  $('#stats').innerHTML =
+    `<div class="stat"><b>${S.lines.filter(l => l.st.length > 1).length}</b><span>линий</span></div>
+     <div class="stat"><b>${t.nSt}</b><span>станций</span></div>
+     <div class="stat"><b>${num(t.len, t.len < 100 ? 1 : 0)}</b><span>км путей</span></div>
+     <div class="stat wide"><span>Пассажиров в сутки</span><b>${big(Math.round(t.riders))}</b></div>
+     <div class="stat wide"><span>Перевезено всего</span><b id="carried">${big(Math.floor(S.carried))}</b></div>
+     <div class="stat wide"><span>Смета стройки</span><b>${money(t.cost)}</b></div>`;
+  const box = $('#lines');
+  if (!S.lines.length) {
+    box.innerHTML = `<div class="empty">Пока ничего не построено. Нажмите «Новая линия» и кликайте по карте — в любом городе или прямо между городами. Клик по действующей станции делает пересадку, а клик по действующей линии позволяет её достроить. Любую станцию можно переименовать: кликните по ней, когда стройка закончена.</div>`;
+  } else {
+    box.innerHTML = S.lines.map(l => {
+      const i = l._info || lineInfo(l), n = new Set(l.st).size;
+      return `<div class="line${l.id === selected ? ' sel' : ''}" data-id="${l.id}">
+        <div class="row"><input type="color" value="${l.color}" title="Цвет линии"><input class="nm" value="${esc(l.name)}" maxlength="60" spellcheck="false"></div>
+        <div class="meta">${n} ${plural(n,'станция','станции','станций')} · ${num(i.len, 1)} км${l.ext != null ? '<span class="tag">продолжение</span>' : ''}${i.inter ? '<span class="tag">межгород</span>' : ''}${i.ring ? '<span class="tag">кольцо</span>' : ''}</div>
+        <div class="acts"><button class="btn" data-a="build">Достроить</button><button class="btn${openLines.has(l.id) ? ' on' : ''}" data-a="list">Станции</button><button class="btn" data-a="show">Показать</button><button class="btn${bendEdit === l.id ? ' on' : ''}" data-a="bends">${bendEdit === l.id ? '✓ Готово' : 'Изгибы'}</button><button class="btn" data-a="del" title="Удалить линию">✕</button></div>
+        ${openLines.has(l.id) ? `<div class="stlist">` + [...new Set(l.st)].map(sid => { const s = st(sid); return `<div class="strow"><i style="background:${s.existing ? s.color : l.color}"></i><input class="sn" data-sid="${sid}" value="${esc(s.name)}" maxlength="60" spellcheck="false" title="Название станции"><button class="btn" data-a="goto" data-sid="${sid}" title="Показать на карте">◎</button></div>`; }).join('') + `</div>` : ''}
+      </div>`;
+    }).join('');
+  }
+  $('#sheetTitle').textContent = bendEdit ? 'Меняем форму линии' : build ? 'Прокладываем новый маршрут' : 'Ваша сеть метро';
+  $('#sheetStats').textContent = bendEdit ? 'Касайтесь карты и двигайте ромбы' : build ? 'Касайтесь карты, чтобы ставить станции' : `${S.lines.length} ${plural(S.lines.length,'линия','линии','линий')} · ${t.nSt} ${plural(t.nSt,'станция','станции','станций')} · ${num(t.len,1)} км`;
+  document.body.classList.toggle('bending', !!bendEdit);
+  $('#mobileEnd').hidden = !build && !bendEdit;
+  $('#mobileBuild').textContent = build ? '⇄ Конец' : '＋ Линия';
+  $('#toggle').setAttribute('aria-expanded', String(!document.body.classList.contains('collapsed')));
+  const b = build && lineById(build.id);
+  if (b) { $('#hudDot').style.background = b.color; $('#hudName').textContent = b.name; }
+  $('#new').textContent = build ? '✓ Закончить стройку' : '＋ Новая линия';
+}
+function render() { applyRenames(); renderUser(); renderPanel(); }
+
+$('#lines').addEventListener('click', e => {
+  const row = e.target.closest('.line'); if (!row) return;
+  const id = row.dataset.id, a = e.target.dataset.a, l = lineById(id); if (!l) return;
+  if (a === 'build') { finishBuild(); setBuild({id, head:false}); selected = id; render(); show(l); toast('Продолжаем линию с последней станции'); }
+  else if (a === 'bends') { finishBuild(); bendEdit = bendEdit === id ? null : id; selected=id; render(); if (bendEdit) closeMobilePanel(); if (bendEdit) toast('Кликните по карте, чтобы добавить изгиб. Перетащите ромб; клик по нему удалит изгиб.'); }
+  else if (a === 'show') { selected = id; render(); show(l); }
+  else if (a === 'list') { openLines.has(id) ? openLines.delete(id) : openLines.add(id); renderPanel(); }
+  else if (a === 'goto') { const s = st(e.target.dataset.sid); if (s) map.flyTo([s.lat, s.lng], Math.max(map.getZoom(), 13), {duration:.8}); }
+  else if (a === 'del') { if (build && build.id === id) setBuild(null); mutate(() => { S.lines = S.lines.filter(x => x.id !== id); }); }
+});
+$('#lines').addEventListener('change', e => {
+  const row = e.target.closest('.line'); if (!row) return; const id = row.dataset.id;
+  if (e.target.type === 'color') mutate(() => { lineById(id).color = e.target.value; });
+  else if (e.target.classList.contains('nm')) mutate(() => { lineById(id).name = e.target.value.trim() || 'Линия'; });
+  else if (e.target.classList.contains('sn')) { renameStation(e.target.dataset.sid, e.target.value, true); const s = st(e.target.dataset.sid); if (s) e.target.value = s.name; }
+});
+$('#lines').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); });
+function show(l) { closeMobilePanel(); const i = l._info || lineInfo(l); if (i.pts.length > 1) map.flyToBounds(L.latLngBounds(i.pts).pad(.25), {duration:1, maxZoom:14, ...padOpt()}); else if (i.pts.length) map.flyTo(i.pts[0], 12); }
+
+// города
+$('#citylist').innerHTML = CITIES.map(c => `<option value="${esc(c.name)}">`).join('');
+function goCity(name) {
+  const q = name.trim().toLowerCase().replace(/ё/g,'е'); if (!q) return;
+  const c = CITIES.find(c => c.name.toLowerCase().replace(/ё/g,'е') === q) || CITIES.find(c => c.name.toLowerCase().replace(/ё/g,'е').startsWith(q));
+  if (!c) return toast('Такого города в списке нет');
+  $('#sheetCityName').textContent=c.name; closeMobilePanel(); $('#city').blur(); map.flyTo([c.lat, c.lng], 11, {duration:1.4}); $('#city').value = '';
+}
+$('#city').addEventListener('change', e => goCity(e.target.value));
+$('#city').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') goCity(e.target.value); });
+$('#chips').innerHTML = ['Вся Россия','Красноярск','Уфа','Челябинск','Ростов-на-Дону','Омск','Владивосток'].map(n => `<span class="chip">${n}</span>`).join('');
+$('#chips').addEventListener('click', e => { if (!e.target.classList.contains('chip')) return;
+  closeMobilePanel(); e.target.textContent === 'Вся Россия' ? map.flyToBounds(RUSSIA, {duration:1.4, ...padOpt()}) : goCity(e.target.textContent); });
+
+// действующие сети
+$('#existing').innerHTML = Object.values(metroCities).map(mc =>
+  `<details><summary data-city="${esc(mc.name)}">${esc(mc.name)}<span>${mc.lines.length} ${plural(mc.lines.length,'линия','линии','линий')} · ${num(mc.km)} км</span></summary>` +
+  mc.lines.map(ln => `<div class="ex" data-i="${DATA.indexOf(ln)}"><i style="background:${ln.color}"></i>${esc(ln.ref)} · ${esc(ln.name.replace(' линия',''))}<em>${num(ln.km,1)} км</em></div>`).join('') + `</details>`).join('');
+$('#existing').addEventListener('click', e => {
+  const ex = e.target.closest('.ex'), sm = e.target.closest('summary');
+  if (ex) map.flyToBounds(L.latLngBounds(DATA[+ex.dataset.i].paths[0]).pad(.15), {duration:1});
+  else if (sm) { const mc = metroCities[sm.dataset.city]; map.flyTo([mc.lat, mc.lng], 11, {duration:1.2}); }
+});
+
+/* ───────── стройка ───────── */
+let preview = null;
+function setBuild(b) {
+  if (b) { bendEdit = null; closeMobilePanel(); }
+  build = b; document.body.classList.toggle('building', !!b);
+  if (preview) { preview.remove(); preview = null; }
+  $('#hudInfo').textContent = 'Кликайте по карте, чтобы ставить станции';
+  if (b) map.closePopup();
+}
+function newLine() {
+  finishBuild();
+  mutate(() => {
+    const id = 'L' + S.nid++, used = new Set(S.lines.map(l => l.color));
+    let n = S.lines.length + 1; while (S.lines.some(l => l.name === 'Линия ' + n)) n++;
+    S.lines.push({id, name:'Линия ' + n, color:PALETTE.find(c => !used.has(c)) || PALETTE[S.lines.length % PALETTE.length], st:[]});
+    setBuild({id, head:false}); selected = id;
+  });
+  toast('Кликайте по карте — каждая точка станет станцией');
+}
+function finishBuild() {
+  if (!build) return;
+  const l = lineById(build.id), n = l ? l.st.length : 0;
+  setBuild(null); cleanup(); save(); render();
+  if (n === 1) toast(l.ext != null ? 'Новых станций нет — продолжение не построено' : 'Одной станции мало — линия убрана');
+}
+function endOf(l) { return build.head ? l.st[0] : l.st[l.st.length-1]; }
+function addStation(id) {
+  const l = lineById(build.id); if (!l) return;
+  if (endOf(l) === id) return;
+  mutate(() => { build.head ? l.st.unshift(id) : l.st.push(id); });
+}
+function snap(pt) {
+  let best = null, bd = 14;
+  const test = s => { const d = map.latLngToContainerPoint([s.lat, s.lng]).distanceTo(pt); if (d < bd) { bd = d; best = s.id; } };
+  Object.values(S.stations).forEach(test);
+  if (best) return best;
+  const b = map.getBounds().pad(.1);
+  for (const id in EX) if (b.contains([EX[id].lat, EX[id].lng])) test(EX[id]);
+  return best;
+}
+map.on('click', e => {
+  if (!build && bendEdit) { const l=lineById(bendEdit); if (l) { addBend(l,e.latlng); return; } bendEdit=null; }
+  if (!build) { if (selected) { selected = null; render(); } return; }
+  const l = lineById(build.id); if (!l) return;
+  const id = snap(e.containerPoint);
+  if (id) return addStation(id);
+  mutate(() => {
+    const sid = 's' + S.nid++;
+    S.stations[sid] = {id:sid, name:autoName(e.latlng.lat, e.latlng.lng), lat:e.latlng.lat, lng:e.latlng.lng};
+    build.head ? l.st.unshift(sid) : l.st.push(sid);
+  });
+});
+map.on('mousemove', e => {
+  if (!build) return;
+  const l = lineById(build.id); if (!l || !l.st.length) return;
+  const s = st(endOf(l)), a = [s.lat, s.lng], b = [e.latlng.lat, e.latlng.lng];
+  if (!preview) preview = L.polyline([a,b], {renderer:svgR, color:l.color, weight:3, dashArray:'6 8', opacity:.9, interactive:false}).addTo(map);
+  else preview.setLatLngs([a,b]).setStyle({color:l.color});
+  const d = km(a, b);
+  $('#hudInfo').textContent = `Перегон ${num(d, d < 10 ? 2 : 0)} км` + (d > INTERCITY_KM ? ' · междугородний' : '') + ' · Esc — закончить';
+});
+map.on('mouseout', () => { if (preview) { preview.remove(); preview = null; } });
+
+function startExtension(i, sid) {
+  const ln = DATA[i], s = EX[sid]; if (!ln || !s) return;
+  map.closePopup(); finishBuild();
+  const old = S.lines.find(l => l.ext === i && l.st[0] === sid);
+  if (old) { setBuild({id:old.id, head:false}); selected = old.id; render(); }
+  else mutate(() => {
+    const id = 'L' + S.nid++;
+    S.lines.push({id, name:ln.name, color:ln.color, st:[sid], ext:i});
+    setBuild({id, head:false}); selected = id;
+  });
+  toast(`Кликайте по карте — линия продолжится от станции «${s.name}»`);
+}
+function exLinePopup(i, latlng) {
+  const ln = DATA[i], n = ln.stations.length;
+  const d = document.createElement('div'); d.className = 'pop';
+  const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; d.append(x); return x; };
+  const head = el('div', 'ptitle'); const sw = document.createElement('i'); sw.style.background = ln.color; head.append(sw, ln.name);
+  const cnt = ln.ring ? n - 1 : n;
+  el('div', 'mut', `${ln.city} · ${cnt} ${plural(cnt,'станция','станции','станций')} · ${num(ln.km, 1)} км`);
+  let ni = 0, nd = 1e9;
+  ln.stations.forEach((t, k) => { const dd = km([t[1], t[2]], [latlng.lat, latlng.lng]); if (dd < nd) { nd = dd; ni = k; } });
+  const ends = ln.ring ? [] : [0, n-1];
+  ends.forEach(k => { el('button', 'btn go', `Достроить от «${EX['e'+i+'_'+k].name}»`).onclick = () => startExtension(i, 'e'+i+'_'+k); });
+  if (!ends.includes(ni)) el('button', 'btn' + (ln.ring ? ' go' : ''), `Ответвление от «${EX['e'+i+'_'+ni].name}»`).onclick = () => startExtension(i, 'e'+i+'_'+ni);
+  L.popup({offset:[0,-4], closeButton:false}).setLatLng(latlng).setContent(d).openOn(map);
+}
+function stationPopup(id) {
+  const s = st(id); if (!s) return;
+  const d = document.createElement('div'); d.className = 'pop';
+  const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; d.append(x); return x; };
+  el('div', 'mut', 'Название станции');
+  const inp = el('input'); inp.value = s.name; inp.maxLength = 60; inp.spellcheck = false;
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { inp.blur(); map.closePopup(); } else if (e.key === 'Escape') map.closePopup(); });
+  inp.addEventListener('change', () => renameStation(id, inp.value));
+  const used = S.lines.some(l => l.st.includes(id));
+  if (s.existing) {
+    el('div', 'mut', 'Действующая станция · ' + s.city + (s.name !== s.orig ? ' · раньше «' + s.orig + '»' : ''));
+    if (s.name !== s.orig) el('button', 'btn', 'Вернуть исходное название').onclick = () => { map.closePopup(); renameStation(id, ''); };
+  } else {
+    const c = cityOf(s.lat, s.lng);
+    el('div', 'mut', (c ? c.name : 'Вне городов') + ' · станцию можно перетаскивать');
+  }
+  if (s.existing) el('button', 'btn go', 'Достроить линию отсюда').onclick = () => startExtension(s.li, id);
+  if (used) el('button', 'btn', s.existing ? 'Отсоединить мои линии' : 'Удалить станцию').onclick = () => {
+    map.closePopup(); mutate(() => { S.lines.forEach(l => l.st = l.st.filter(x => x !== id)); delete S.stations[id]; });
+  };
+  L.popup({offset:[0,-6], closeButton:false}).setLatLng([s.lat, s.lng]).setContent(d).openOn(map);
+  if (!touchScreen) setTimeout(() => { inp.focus(); inp.select(); }, 60);
+}
+
+/* ───────── кнопки и клавиши ───────── */
+$('#new').onclick = () => build ? finishBuild() : newLine();
+$('#hudDone').onclick = finishBuild;
+$('#hudUndo').onclick = $('#undo').onclick = undo;
+$('#hudFlip').onclick = () => { if (!build) return; build.head = !build.head; if (preview) { preview.remove(); preview = null; }
+  toast(build.head ? 'Строим от первой станции' : 'Строим от последней станции'); };
+function togglePanel() {
+  document.body.classList.toggle('collapsed');
+  $('#toggle').setAttribute('aria-expanded', String(!document.body.classList.contains('collapsed')));
+}
+$('#toggle').onclick = togglePanel;
+$('#mobileMenu').onclick = togglePanel;
+$('#mobileBuild').onclick = () => { if (build) $('#hudFlip').click(); else newLine(); };
+$('#mobileUndo').onclick = undo;
+$('#mobileEnd').onclick = () => { finishBuild(); bendEdit=null; render(); };
+window.addEventListener('resize', () => { map.invalidateSize({pan:false}); });
+function openPanelAt(selector) {
+  document.body.classList.remove('collapsed');
+  $('#toggle').setAttribute('aria-expanded','true');
+  $(selector).scrollIntoView({block:'center',behavior:'smooth'});
+}
+$('#sheetCity').onclick = () => openPanelAt('#city');
+$('#sheetLines').onclick = () => openPanelAt('#lines');
+$('#mapHome').onclick = () => {
+  closeMobilePanel();
+  const points=S.lines.flatMap(l => lineInfo(l).path);
+  if (points.length>1) map.flyToBounds(L.latLngBounds(points),{padding:[50,60],paddingBottomRight:[50,mobileScreen()?250:60],maxZoom:13});
+  else map.flyTo([55.751,37.617],11);
+};
+$('#installBtn').onclick = $('#installShortcut').onclick = () => $('#installDialog').showModal();
+$('#closeInstall').onclick = () => $('#installDialog').close();
+let installPrompt=null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt=e; $('#nativeInstall').hidden=false; });
+$('#nativeInstall').onclick = async () => { if (!installPrompt) return; await installPrompt.prompt(); installPrompt=null; $('#nativeInstall').hidden=true; };
+const updateConnection=()=> { $('#connection').textContent=navigator.onLine?'':'Без интернета · новые участки карты недоступны'; };
+window.addEventListener('online',updateConnection); window.addEventListener('offline',updateConnection); updateConnection();
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => { $('#connection').textContent='Для установки откройте игру по HTTPS'; }));
+$('#theme').onclick = e => { const l = document.body.classList.toggle('light'); e.target.textContent = l ? 'Тёмная карта' : 'Светлая карта'; };
+let speed = 1;
+function setSpeed(v) { speed = v; document.querySelectorAll('#speed .btn').forEach(b => b.classList.toggle('on', +b.dataset.s === v)); }
+$('#speed').addEventListener('click', e => { if (e.target.dataset.s != null) setSpeed(+e.target.dataset.s); });
+$('#reset').onclick = () => { if (!S.lines.length && !Object.keys(S.renames).length) return toast('Сбрасывать нечего');
+  if (confirm('Удалить все построенные вами линии и вернуть исходные названия станций? Действующее метро останется.')) { setBuild(null); mutate(() => { S.lines = []; S.stations = {}; S.renames = {}; S.carried = 0; }); } };
+$('#export').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(S, (k, v) => k === '_info' ? undefined : v, 1)], {type:'application/json'}));
+  a.download = 'metrostroy.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('#import').onclick = () => $('#file').click();
+$('#file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { const d = sanitize(JSON.parse(await f.text())); setBuild(null); mutate(() => { S = d; }); toast('Сеть загружена'); }
+  catch (err) { toast('Не получилось прочитать файл'); }
+};
+document.addEventListener('keydown', e => {
+  if (/INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); undo(); }
+  else if (e.key === 'Escape' || e.key === 'Enter') { finishBuild(); if (bendEdit) { bendEdit=null; render(); } }
+  else if (e.code === 'KeyN' && !e.ctrlKey && !e.metaKey) newLine();
+  else if (e.code === 'Space') { e.preventDefault(); setSpeed(speed ? 0 : 1); }
+});
+
+/* ───────── масштаб ───────── */
+let lastZ = -1;
+function onZoom() {
+  const z = map.getZoom();
+  const tog = (layer, on) => on ? layer.addTo(map) : layer.remove();
+  tog(exStationsLayer, z >= 11); tog(badges, z < 9);
+  const w = z < 8 ? 1.25 : z < 11 ? 1.75 : 2.5;
+  exLines.forEach(p => p.setStyle({weight:w}));
+  if (z !== lastZ) { lastZ = z; renderUser(); }
+}
+map.on('zoomend', onZoom);
+
+/* ───────── игровое время и пассажиропоток ───────── */
+let lastT = performance.now(), clockT = 0;
+function frame(now) {
+  const dt = Math.min(.1, (now - lastT) / 1000); lastT = now;
+  const dH = dt * speed / 60;                // 1 секунда = 1 игровая минута
+  S.simH += dH; S.carried += ridersDay * dH / 24;
+  if (now - clockT > 250) {
+    clockT = now;
+    const h = S.simH % 24, pad = n => String(Math.floor(n)).padStart(2, '0');
+    $('#clock').textContent = `День ${Math.floor(S.simH / 24) + 1} · ${pad(h)}:${pad(h % 1 * 60)}`;
+    const c = $('#carried'); if (c) c.textContent = big(Math.floor(S.carried));
+  }
+  requestAnimationFrame(frame);
+}
+setInterval(save, 15000);
+
+/* ───────── старт ───────── */
+load(); onZoom(); render();
+requestAnimationFrame(frame);
+window.__game = {get state() { return S; }, map};
+})();
+</script>
+</body>
+</html>
